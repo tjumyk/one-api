@@ -101,7 +101,10 @@ func postConsumeQuota(ctx context.Context, usage *relaymodel.Usage, meta *meta.M
 	cachedRatio := billingratio.GetModelCachedRatio(textRequest.Model, meta.ChannelType)
 	promptTokens := usage.PromptTokens
 	completionTokens := usage.CompletionTokens
-	cachedTokens := usage.PromptTokensDetails.CachedTokens
+	cachedTokens := 0
+	if usage.PromptTokensDetails != nil {
+		cachedTokens = usage.PromptTokensDetails.CachedTokens
+	}
 	quota = int64(math.Ceil((float64(promptTokens-cachedTokens)+float64(completionTokens)*completionRatio)*ratio + float64(cachedTokens)*cachedRatio))
 	if ratio != 0 && quota <= 0 {
 		quota = 1

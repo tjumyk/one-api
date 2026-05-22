@@ -10,3 +10,5 @@ data
 /web/node_modules
 cmd.md
 .env
+/scripts/localtest
+*.lmzgc-local
