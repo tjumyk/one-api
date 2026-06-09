@@ -15,6 +15,25 @@ func ResponseText2Usage(responseText string, modeName string, promptTokens int) 
 	return usage
 }
 
+// finalizeStreamUsage keeps upstream usage when present and only estimates missing fields.
+func finalizeStreamUsage(usage *model.Usage, responseText string, modelName string, promptTokens int) *model.Usage {
+	if usage == nil {
+		usage = &model.Usage{}
+	}
+	if usage.PromptTokens == 0 && promptTokens > 0 {
+		usage.PromptTokens = promptTokens
+	}
+	if usage.CompletionTokens == 0 && responseText != "" {
+		usage.CompletionTokens = CountTokenText(responseText, modelName)
+	}
+	if usage.TotalTokens == 0 {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	} else if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	return usage
+}
+
 func GetFullRequestURL(baseURL string, requestURL string, channelType int) string {
 	fullRequestURL := fmt.Sprintf("%s%s", baseURL, requestURL)
 

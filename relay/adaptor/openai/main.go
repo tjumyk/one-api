@@ -85,28 +85,7 @@ func StreamHandler(c *gin.Context, resp *http.Response, relayMode int) (*model.E
 				logger.SysError("error unmarshalling stream response: " + err.Error())
 				continue
 			}
-			switch streamResponse.Type {
-			case "response.output_text.delta":
-				responseText += streamResponse.Delta
-			case "response.completed":
-				if streamResponse.Text != "" {
-					responseText = streamResponse.Text
-				}
-				if streamResponse.Usage != nil {
-					usage = &model.Usage{
-						PromptTokens:     int(streamResponse.Usage.InputTokens),
-						CompletionTokens: int(streamResponse.Usage.OutputTokens),
-						TotalTokens:      int(streamResponse.Usage.TotalTokens),
-					}
-					if streamResponse.Usage.InputTokensDetails.CachedTokens != 0 {
-						usage.PromptTokensDetails = &struct {
-							CachedTokens int `json:"cached_tokens"`
-						}{
-							CachedTokens: int(streamResponse.Usage.InputTokensDetails.CachedTokens),
-						}
-					}
-				}
-			}
+			applyResponseStreamEvent(&streamResponse, &responseText, &usage)
 
 		}
 	}
@@ -137,6 +116,78 @@ func getResponseOutputText(response *ResponseTextResponse) string {
 		}
 	}
 	return strings.Join(chunks, "")
+}
+
+func getResponseStreamOutputText(outputs []ResponseStreamOutput) string {
+	chunks := make([]string, 0)
+	for _, output := range outputs {
+		if output.Content == nil {
+			continue
+		}
+		for _, content := range *output.Content {
+			if content.Type == "output_text" || content.Type == "text" {
+				chunks = append(chunks, content.Text)
+			}
+		}
+	}
+	return strings.Join(chunks, "")
+}
+
+func usageFromResponseStreamUsage(streamUsage *ResponseStreamUsage) *model.Usage {
+	if streamUsage == nil {
+		return nil
+	}
+	if streamUsage.InputTokens == 0 && streamUsage.OutputTokens == 0 && streamUsage.TotalTokens == 0 {
+		return nil
+	}
+	usage := &model.Usage{
+		PromptTokens:     int(streamUsage.InputTokens),
+		CompletionTokens: int(streamUsage.OutputTokens),
+		TotalTokens:      int(streamUsage.TotalTokens),
+	}
+	if streamUsage.InputTokensDetails.CachedTokens != 0 {
+		usage.PromptTokensDetails = &struct {
+			CachedTokens int `json:"cached_tokens"`
+		}{
+			CachedTokens: int(streamUsage.InputTokensDetails.CachedTokens),
+		}
+	}
+	if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	return usage
+}
+
+func applyResponseStreamEvent(streamResponse *ResponseStreamResponse, responseText *string, usage **model.Usage) {
+	switch streamResponse.Type {
+	case "response.output_text.delta":
+		*responseText += streamResponse.Delta
+	case "response.output_text.done":
+		if streamResponse.Text != "" {
+			*responseText += streamResponse.Text
+		}
+	case "response.output_item.done":
+		if streamResponse.Item != nil {
+			if text := getResponseStreamOutputText([]ResponseStreamOutput{*streamResponse.Item}); text != "" {
+				*responseText += text
+			}
+		}
+	case "response.completed", "response.incomplete":
+		if streamResponse.Text != "" {
+			*responseText = streamResponse.Text
+		}
+		if streamResponse.Response != nil {
+			if text := getResponseStreamOutputText(streamResponse.Response.Output); text != "" && *responseText == "" {
+				*responseText = text
+			}
+			if u := usageFromResponseStreamUsage(&streamResponse.Response.Usage); u != nil {
+				*usage = u
+			}
+		}
+		if *usage == nil {
+			*usage = usageFromResponseStreamUsage(streamResponse.Usage)
+		}
+	}
 }
 
 func ResponseHandler(c *gin.Context, resp *http.Response, promptTokens int, modelName string) (*model.ErrorWithStatusCode, *model.Usage) {
@@ -180,15 +231,12 @@ func ResponseHandler(c *gin.Context, resp *http.Response, promptTokens int, mode
 		return ErrorWrapper(err, "close_response_body_failed", http.StatusInternalServerError), nil
 	}
 
-	usage := &model.Usage{
-		PromptTokens:     int(response.Usage.InputTokens),
-		CompletionTokens: int(response.Usage.OutputTokens),
-		TotalTokens:      int(response.Usage.TotalTokens),
-		PromptTokensDetails: &struct {
-			CachedTokens int `json:"cached_tokens"`
-		}{
-			CachedTokens: int(response.Usage.InputTokensDetails.CachedTokens),
-		},
+	usage := usageFromResponseStreamUsage(&response.Usage)
+	if usage == nil {
+		usage = &model.Usage{}
+	}
+	if usage.PromptTokens == 0 && promptTokens > 0 {
+		usage.PromptTokens = promptTokens
 	}
 	if usage.TotalTokens == 0 || (usage.PromptTokens == 0 && usage.CompletionTokens == 0) {
 		responseText := getResponseOutputText(&response)
@@ -203,6 +251,8 @@ func ResponseHandler(c *gin.Context, resp *http.Response, promptTokens int, mode
 				CachedTokens: 0,
 			},
 		}
+	} else if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 	return nil, usage
 }

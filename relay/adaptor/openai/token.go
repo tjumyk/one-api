@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/pkoukk/tiktoken-go"
@@ -220,6 +221,61 @@ func CountTokenInput(input any, model string) int {
 		return CountTokenText(text, model)
 	}
 	return 0
+}
+
+// CountResponsePromptTokens estimates input tokens for POST /v1/responses.
+func CountResponsePromptTokens(request *model.GeneralOpenAIRequest) int {
+	if request == nil {
+		return 0
+	}
+	modelName := request.Model
+	if len(request.Messages) > 0 {
+		return CountTokenMessages(request.Messages, modelName)
+	}
+	tokens := 0
+	if request.Instruction != "" {
+		tokens += CountTokenText(request.Instruction, modelName)
+	}
+	for _, part := range request.ParseInput() {
+		tokens += CountTokenText(part, modelName)
+	}
+	if tokens > 0 {
+		return tokens
+	}
+	return countTokenFromResponseInput(request.Input, modelName)
+}
+
+func countTokenFromResponseInput(input any, model string) int {
+	if input == nil {
+		return 0
+	}
+	if n := CountTokenInput(input, model); n > 0 {
+		return n
+	}
+	switch v := input.(type) {
+	case []any:
+		tokens := 0
+		for _, item := range v {
+			tokens += countTokenFromResponseInput(item, model)
+		}
+		if tokens > 0 {
+			return tokens
+		}
+	case map[string]any:
+		if text, ok := v["text"].(string); ok && text != "" {
+			return CountTokenText(text, model)
+		}
+		if content, ok := v["content"]; ok {
+			if n := countTokenFromResponseInput(content, model); n > 0 {
+				return n
+			}
+		}
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return 0
+	}
+	return CountTokenText(string(raw), model)
 }
 
 func CountTokenText(text string, model string) int {

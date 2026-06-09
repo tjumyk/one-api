@@ -50,13 +50,20 @@ func getPromptTokens(textRequest *relaymodel.GeneralOpenAIRequest, relayMode int
 		return openai.CountTokenInput(textRequest.Prompt, textRequest.Model)
 	case relaymode.Moderations:
 		return openai.CountTokenInput(textRequest.Input, textRequest.Model)
+	case relaymode.Response:
+		return openai.CountResponsePromptTokens(textRequest)
 	}
 	return 0
 }
 
 func getPreConsumedQuota(textRequest *relaymodel.GeneralOpenAIRequest, promptTokens int, ratio float64) int64 {
 	preConsumedTokens := config.PreConsumedQuota + int64(promptTokens)
-	if textRequest.MaxTokens != 0 {
+	switch {
+	case textRequest.MaxOutputTokens != nil && *textRequest.MaxOutputTokens > 0:
+		preConsumedTokens += int64(*textRequest.MaxOutputTokens)
+	case textRequest.MaxCompletionTokens != nil && *textRequest.MaxCompletionTokens > 0:
+		preConsumedTokens += int64(*textRequest.MaxCompletionTokens)
+	case textRequest.MaxTokens != 0:
 		preConsumedTokens += int64(textRequest.MaxTokens)
 	}
 	return int64(float64(preConsumedTokens) * ratio)
