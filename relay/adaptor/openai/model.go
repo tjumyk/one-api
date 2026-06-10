@@ -180,10 +180,12 @@ type ResponseStreamResponseResponse struct {
 	Error     string                 `json:"error,omitempty"`
 	Model     string                 `json:"model"`
 	Output    []ResponseStreamOutput `json:"output"`
+	Usage     ResponseStreamUsage    `json:"usage,omitempty"`
 }
 type ResponseStreamResponse struct {
 	Type         string                          `json:"type"`
 	Response     *ResponseStreamResponseResponse `json:"response,omitempty"`
+	Item         *ResponseStreamOutput           `json:"item,omitempty"`
 	ItemId       string                          `json:"item_id,omitempty"`
 	OutputIndex  int64                           `json:"output_index,omitempty"`
 	ContentIndex int64                           `json:"content_index,omitempty"`

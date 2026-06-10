@@ -38,7 +38,8 @@ func (a *Adaptor) GetRequestURL(meta *meta.Meta) (string, error) {
 			fullRequestURL := fmt.Sprintf("%s/openai/responses?api-version=%s", meta.BaseURL, meta.Config.APIVersion)
 			return fullRequestURL, nil
 		}
-		if strings.HasPrefix(meta.ActualModelName, "gpt-4.1") {
+		// Deployment names include dots (e.g. gpt-5.4); do not strip them (gpt-5.4 -> gpt-54 breaks routing).
+		if strings.HasPrefix(meta.ActualModelName, "gpt-4.1") || strings.HasPrefix(meta.ActualModelName, "gpt-5") {
 			fullRequestURL := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s", meta.BaseURL, meta.ActualModelName, meta.Config.APIVersion)
 			return fullRequestURL, nil
 		}
@@ -111,13 +112,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, meta *meta.Met
 	if meta.IsStream {
 		var responseText string
 		err, responseText, usage = StreamHandler(c, resp, meta.Mode)
-		if usage == nil || usage.TotalTokens == 0 {
-			usage = ResponseText2Usage(responseText, meta.ActualModelName, meta.PromptTokens)
-		}
-		if usage.TotalTokens != 0 && usage.PromptTokens == 0 { // some channels don't return prompt tokens & completion tokens
-			usage.PromptTokens = meta.PromptTokens
-			usage.CompletionTokens = usage.TotalTokens - meta.PromptTokens
-		}
+		usage = finalizeStreamUsage(usage, responseText, meta.ActualModelName, meta.PromptTokens)
 	} else {
 		switch meta.Mode {
 		case relaymode.ImagesGenerations:
