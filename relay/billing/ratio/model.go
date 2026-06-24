@@ -45,11 +45,28 @@ var ModelRatio = map[string]ModelRatioDetail{
 	"gpt-5-chat-latest":       {NormalRatio: 0.625, CachedRatio: 0.625},
 	"gpt-5-mini":              {NormalRatio: 0.125, CachedRatio: 0.125},
 	"gpt-5-mini-2025-08-07":   {NormalRatio: 0.125, CachedRatio: 0.125},
-	"gpt-5.4":                 {NormalRatio: 0.625, CachedRatio: 0.625},
+	"gpt-5.4": {
+		NormalRatio: 0.625,
+		CachedRatio: 0.625,
+		ContextTier: azureOpenAI272KContextTier,
+	},
 	"gpt-5.4-mini":            {NormalRatio: 0.125, CachedRatio: 0.125},
-	"gpt-5.4-pro":             {NormalRatio: 0.625, CachedRatio: 0.625},
+	"gpt-5.4-pro": {
+		NormalRatio: 0.625,
+		CachedRatio: 0.625,
+		ContextTier: azureOpenAI272KContextTier,
+	},
 	"gpt-5.4-nano":            {NormalRatio: 0.025, CachedRatio: 0.025},
-	"gpt-5.5":                 {NormalRatio: 0.88, CachedRatio: 0.09},
+	"gpt-5.5": {
+		NormalRatio: 2.5,
+		CachedRatio: 0.25,
+		ContextTier: azureOpenAI272KContextTier,
+	},
+	"gpt-5.5-pro": {
+		NormalRatio: 15,
+		CachedRatio: 1.5,
+		ContextTier: azureOpenAI272KContextTier,
+	},
 	"gpt-5-nano":              {NormalRatio: 0.025, CachedRatio: 0.025},
 	"gpt-5.1":                 {NormalRatio: 0.625, CachedRatio: 0.625},
 	"gpt-5.1-chat":            {NormalRatio: 0.625, CachedRatio: 0.625},
@@ -244,8 +261,9 @@ var (
 )
 
 type ModelRatioDetail struct {
-	NormalRatio float64 `json:"normal_ratio"`
-	CachedRatio float64 `json:"cached_ratio"`
+	NormalRatio float64      `json:"normal_ratio"`
+	CachedRatio float64      `json:"cached_ratio"`
+	ContextTier *ContextTier `json:"context_tier,omitempty"`
 }
 
 func init() {
@@ -273,16 +291,11 @@ func AddNewMissingRatio(oldRatio string) string {
 		case float64:
 			newRatio[model] = ModelRatioDetail{NormalRatio: v, CachedRatio: v}
 		case map[string]interface{}:
-			detail := ModelRatioDetail{}
-			if nr, ok := v["normal_ratio"].(float64); ok {
-				detail.NormalRatio = nr
-			}
-			if cr, ok := v["cached_ratio"].(float64); ok {
-				detail.CachedRatio = cr
-			} else {
+			detail := parseModelRatioDetail(v)
+			if detail.CachedRatio == 0 {
 				detail.CachedRatio = detail.NormalRatio
 			}
-			newRatio[model] = detail
+			newRatio[model] = mergeModelRatioDetail(detail, model)
 		default:
 			logger.SysError(fmt.Sprintf("unknown model ratio format: model=%s, value=%v", model, val))
 		}
@@ -324,15 +337,7 @@ func UpdateModelRatioByJSONString(jsonStr string) error {
 				CachedRatio: v, // 默认与普通的相同
 			}
 		case map[string]interface{}:
-			// 新格式：对象
-			detail := ModelRatioDetail{}
-			if nr, ok := v["normal_ratio"].(float64); ok {
-				detail.NormalRatio = nr
-			}
-			if cr, ok := v["cached_ratio"].(float64); ok {
-				detail.CachedRatio = cr
-			}
-			ModelRatio[model] = detail
+			ModelRatio[model] = mergeModelRatioDetail(parseModelRatioDetail(v), model)
 		default:
 			return fmt.Errorf("未知的格式: model=%s, value=%v", model, val)
 		}
@@ -341,48 +346,16 @@ func UpdateModelRatioByJSONString(jsonStr string) error {
 }
 
 func GetModelRatio(name string, channelType int) float64 {
-	if strings.HasPrefix(name, "qwen-") && strings.HasSuffix(name, "-internet") {
-		name = strings.TrimSuffix(name, "-internet")
-	}
-	if strings.HasPrefix(name, "command-") && strings.HasSuffix(name, "-internet") {
-		name = strings.TrimSuffix(name, "-internet")
-	}
-	model := fmt.Sprintf("%s(%d)", name, channelType)
-	if ratio, ok := ModelRatio[model]; ok {
-		return ratio.NormalRatio
-	}
-	if ratio, ok := DefaultModelRatio[model]; ok {
-		return ratio.NormalRatio
-	}
-	if ratio, ok := ModelRatio[name]; ok {
-		return ratio.NormalRatio
-	}
-	if ratio, ok := DefaultModelRatio[name]; ok {
-		return ratio.NormalRatio
+	if detail, ok := lookupModelRatioDetail(normalizeModelName(name), channelType); ok {
+		return detail.NormalRatio
 	}
 	logger.SysError("model ratio not found: " + name)
 	return 30
 }
 
 func GetModelCachedRatio(name string, channelType int) float64 {
-	if strings.HasPrefix(name, "qwen-") && strings.HasSuffix(name, "-internet") {
-		name = strings.TrimSuffix(name, "-internet")
-	}
-	if strings.HasPrefix(name, "command-") && strings.HasSuffix(name, "-internet") {
-		name = strings.TrimSuffix(name, "-internet")
-	}
-	model := fmt.Sprintf("%s(%d)", name, channelType)
-	if ratio, ok := ModelRatio[model]; ok {
-		return ratio.CachedRatio
-	}
-	if ratio, ok := DefaultModelRatio[model]; ok {
-		return ratio.CachedRatio
-	}
-	if ratio, ok := ModelRatio[name]; ok {
-		return ratio.CachedRatio
-	}
-	if ratio, ok := DefaultModelRatio[name]; ok {
-		return ratio.CachedRatio
+	if detail, ok := lookupModelRatioDetail(normalizeModelName(name), channelType); ok {
+		return detail.CachedRatio
 	}
 	logger.SysError("model cached ratio not found: " + name)
 	return 30
@@ -402,20 +375,8 @@ func UpdateCompletionRatioByJSONString(jsonStr string) error {
 }
 
 func GetCompletionRatio(name string, channelType int) float64 {
-	if strings.HasPrefix(name, "qwen-") && strings.HasSuffix(name, "-internet") {
-		name = strings.TrimSuffix(name, "-internet")
-	}
-	model := fmt.Sprintf("%s(%d)", name, channelType)
-	if ratio, ok := CompletionRatio[model]; ok {
-		return ratio
-	}
-	if ratio, ok := DefaultCompletionRatio[model]; ok {
-		return ratio
-	}
-	if ratio, ok := CompletionRatio[name]; ok {
-		return ratio
-	}
-	if ratio, ok := DefaultCompletionRatio[name]; ok {
+	name = normalizeModelName(name)
+	if ratio, ok := lookupCompletionRatio(name, channelType); ok {
 		return ratio
 	}
 	if strings.HasPrefix(name, "gpt-3.5") {
