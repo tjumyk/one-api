@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/songquanpeng/one-api/relay/constant/role"
-	"math"
 	"net/http"
 	"strings"
 
@@ -17,6 +15,7 @@ import (
 	"github.com/songquanpeng/one-api/relay/adaptor/openai"
 	billingratio "github.com/songquanpeng/one-api/relay/billing/ratio"
 	"github.com/songquanpeng/one-api/relay/channeltype"
+	"github.com/songquanpeng/one-api/relay/constant/role"
 	"github.com/songquanpeng/one-api/relay/controller/validator"
 	"github.com/songquanpeng/one-api/relay/meta"
 	relaymodel "github.com/songquanpeng/one-api/relay/model"
@@ -56,21 +55,27 @@ func getPromptTokens(textRequest *relaymodel.GeneralOpenAIRequest, relayMode int
 	return 0
 }
 
-func getPreConsumedQuota(textRequest *relaymodel.GeneralOpenAIRequest, promptTokens int, ratio float64) int64 {
-	preConsumedTokens := config.PreConsumedQuota + int64(promptTokens)
-	switch {
-	case textRequest.MaxOutputTokens != nil && *textRequest.MaxOutputTokens > 0:
-		preConsumedTokens += int64(*textRequest.MaxOutputTokens)
-	case textRequest.MaxCompletionTokens != nil && *textRequest.MaxCompletionTokens > 0:
-		preConsumedTokens += int64(*textRequest.MaxCompletionTokens)
-	case textRequest.MaxTokens != 0:
-		preConsumedTokens += int64(textRequest.MaxTokens)
-	}
-	return int64(float64(preConsumedTokens) * ratio)
+func getPreConsumedQuota(promptTokens, maxOutputTokens int, bill billingratio.EffectiveBillingRates, groupRatio float64) int64 {
+	quota := billingratio.CalculateQuota(promptTokens, maxOutputTokens, 0, bill, groupRatio)
+	return quota + config.PreConsumedQuota
 }
 
-func preConsumeQuota(ctx context.Context, textRequest *relaymodel.GeneralOpenAIRequest, promptTokens int, ratio float64, meta *meta.Meta) (int64, *relaymodel.ErrorWithStatusCode) {
-	preConsumedQuota := getPreConsumedQuota(textRequest, promptTokens, ratio)
+func estimateMaxOutputTokens(textRequest *relaymodel.GeneralOpenAIRequest) int {
+	switch {
+	case textRequest.MaxOutputTokens != nil && *textRequest.MaxOutputTokens > 0:
+		return *textRequest.MaxOutputTokens
+	case textRequest.MaxCompletionTokens != nil && *textRequest.MaxCompletionTokens > 0:
+		return *textRequest.MaxCompletionTokens
+	case textRequest.MaxTokens != 0:
+		return textRequest.MaxTokens
+	default:
+		return 0
+	}
+}
+
+func preConsumeQuota(ctx context.Context, textRequest *relaymodel.GeneralOpenAIRequest, promptTokens int, bill billingratio.EffectiveBillingRates, groupRatio float64, meta *meta.Meta) (int64, *relaymodel.ErrorWithStatusCode) {
+	maxOutput := estimateMaxOutputTokens(textRequest)
+	preConsumedQuota := getPreConsumedQuota(promptTokens, maxOutput, bill, groupRatio)
 
 	userQuota, err := model.CacheGetUserQuota(ctx, meta.UserId)
 	if err != nil {
@@ -98,22 +103,20 @@ func preConsumeQuota(ctx context.Context, textRequest *relaymodel.GeneralOpenAIR
 	return preConsumedQuota, nil
 }
 
-func postConsumeQuota(ctx context.Context, usage *relaymodel.Usage, meta *meta.Meta, textRequest *relaymodel.GeneralOpenAIRequest, ratio float64, preConsumedQuota int64, modelRatio float64, groupRatio float64, systemPromptReset bool) {
+func postConsumeQuota(ctx context.Context, usage *relaymodel.Usage, meta *meta.Meta, textRequest *relaymodel.GeneralOpenAIRequest, preConsumedQuota int64, groupRatio float64, systemPromptReset bool) {
 	if usage == nil {
 		logger.Error(ctx, "usage is nil, which is unexpected")
 		return
 	}
-	var quota int64
-	completionRatio := billingratio.GetCompletionRatio(textRequest.Model, meta.ChannelType)
-	cachedRatio := billingratio.GetModelCachedRatio(textRequest.Model, meta.ChannelType)
 	promptTokens := usage.PromptTokens
 	completionTokens := usage.CompletionTokens
 	cachedTokens := 0
 	if usage.PromptTokensDetails != nil {
 		cachedTokens = usage.PromptTokensDetails.CachedTokens
 	}
-	quota = int64(math.Ceil((float64(promptTokens-cachedTokens)+float64(completionTokens)*completionRatio)*ratio + float64(cachedTokens)*cachedRatio))
-	if ratio != 0 && quota <= 0 {
+	bill := billingratio.GetEffectiveBillingRates(textRequest.Model, meta.ChannelType, promptTokens)
+	quota := billingratio.CalculateQuota(promptTokens, completionTokens, cachedTokens, bill, groupRatio)
+	if quota <= 0 && (bill.ModelRatio*groupRatio) != 0 {
 		quota = 1
 	}
 	totalTokens := promptTokens + completionTokens
@@ -135,7 +138,11 @@ func postConsumeQuota(ctx context.Context, usage *relaymodel.Usage, meta *meta.M
 	if systemPromptReset {
 		extraLog = " （注意系统提示词已被重置）"
 	}
-	logContent := fmt.Sprintf("模型倍率 %.2f，缓存倍率 %.2f，分组倍率 %.2f，补全倍率 %.2f%s", modelRatio, cachedRatio, groupRatio, completionRatio, extraLog)
+	tierNote := ""
+	if bill.LongContext {
+		tierNote = "，长上下文"
+	}
+	logContent := fmt.Sprintf("模型倍率 %.2f，缓存倍率 %.2f，分组倍率 %.2f，补全倍率 %.2f%s%s", bill.ModelRatio, bill.CachedRatio, groupRatio, bill.CompletionRatio, tierNote, extraLog)
 	model.RecordConsumeLog(ctx, meta.UserId, meta.ChannelId, promptTokens, completionTokens, textRequest.Model, meta.TokenName, quota, logContent)
 	model.UpdateUserUsedQuotaAndRequestCount(meta.UserId, quota)
 	model.UpdateChannelUsedQuota(meta.ChannelId, quota)
