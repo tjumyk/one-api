@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/songquanpeng/one-api/common"
 	"github.com/songquanpeng/one-api/common/logger"
 	"github.com/songquanpeng/one-api/relay"
 	"github.com/songquanpeng/one-api/relay/adaptor"
@@ -19,6 +20,7 @@ import (
 	"github.com/songquanpeng/one-api/relay/channeltype"
 	"github.com/songquanpeng/one-api/relay/meta"
 	"github.com/songquanpeng/one-api/relay/model"
+	"github.com/songquanpeng/one-api/relay/relaymode"
 )
 
 func RelayTextHelper(c *gin.Context) *model.ErrorWithStatusCode {
@@ -86,8 +88,21 @@ func RelayTextHelper(c *gin.Context) *model.ErrorWithStatusCode {
 }
 
 func getRequestBody(c *gin.Context, meta *meta.Meta, textRequest *model.GeneralOpenAIRequest, adaptor adaptor.Adaptor) (io.Reader, error) {
-	if !config.EnforceIncludeUsage && meta.APIType == apitype.OpenAI && meta.OriginModelName == meta.ActualModelName && meta.ChannelType != channeltype.Baichuan {
-		// no need to convert request for openai
+	if meta.Mode == relaymode.Response {
+		raw, err := common.GetRequestBody(c)
+		if err != nil {
+			return nil, err
+		}
+		jsonData, err := prepareResponsesRequestBody(raw, meta.OriginModelName, meta.ActualModelName)
+		if err != nil {
+			logger.Debugf(c.Request.Context(), "prepare responses body failed: %s\n", err.Error())
+			return nil, err
+		}
+		logger.Debugf(c.Request.Context(), "responses request body: \n%s", string(jsonData))
+		return bytes.NewBuffer(jsonData), nil
+	}
+	if !config.EnforceIncludeUsage && meta.APIType == apitype.OpenAI && meta.OriginModelName == meta.ActualModelName && meta.ChannelType != channeltype.Baichuan && meta.SystemPrompt == "" {
+		// no need to convert request for openai chat/completions
 		return c.Request.Body, nil
 	}
 

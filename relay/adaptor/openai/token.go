@@ -17,6 +17,8 @@ import (
 // tokenEncoderMap won't grow after initialization
 var tokenEncoderMap = map[string]*tiktoken.Tiktoken{}
 var defaultTokenEncoder *tiktoken.Tiktoken
+var gpt4oTokenEncoder *tiktoken.Tiktoken
+var gpt4TokenEncoder *tiktoken.Tiktoken
 
 func InitTokenEncoders() {
 	logger.SysLog("initializing token encoders")
@@ -25,21 +27,17 @@ func InitTokenEncoders() {
 		logger.FatalLog(fmt.Sprintf("failed to get gpt-3.5-turbo token encoder: %s", err.Error()))
 	}
 	defaultTokenEncoder = gpt35TokenEncoder
-	gpt4oTokenEncoder, err := tiktoken.EncodingForModel("gpt-4o")
+	gpt4oTokenEncoder, err = tiktoken.EncodingForModel("gpt-4o")
 	if err != nil {
 		logger.FatalLog(fmt.Sprintf("failed to get gpt-4o token encoder: %s", err.Error()))
 	}
-	gpt4TokenEncoder, err := tiktoken.EncodingForModel("gpt-4")
+	gpt4TokenEncoder, err = tiktoken.EncodingForModel("gpt-4")
 	if err != nil {
 		logger.FatalLog(fmt.Sprintf("failed to get gpt-4 token encoder: %s", err.Error()))
 	}
 	for model := range billingratio.ModelRatio {
-		if strings.HasPrefix(model, "gpt-3.5") {
-			tokenEncoderMap[model] = gpt35TokenEncoder
-		} else if strings.HasPrefix(model, "gpt-4o") {
-			tokenEncoderMap[model] = gpt4oTokenEncoder
-		} else if strings.HasPrefix(model, "gpt-4") {
-			tokenEncoderMap[model] = gpt4TokenEncoder
+		if enc := encoderForModel(model); enc != nil {
+			tokenEncoderMap[model] = enc
 		} else {
 			tokenEncoderMap[model] = nil
 		}
@@ -47,10 +45,33 @@ func InitTokenEncoders() {
 	logger.SysLog("token encoders initialized")
 }
 
+// encoderForModel maps OpenAI-family model names to a tiktoken encoder.
+// Reasoning / GPT-5 / o-series models use the gpt-4o (o200k_base) tokenizer.
+func encoderForModel(model string) *tiktoken.Tiktoken {
+	folded := strings.ToLower(model)
+	switch {
+	case strings.HasPrefix(folded, "gpt-3.5"):
+		return defaultTokenEncoder
+	case strings.HasPrefix(folded, "gpt-4o"), strings.HasPrefix(folded, "chatgpt-4o"),
+		strings.HasPrefix(folded, "gpt-4.1"), strings.HasPrefix(folded, "gpt-5"),
+		strings.HasPrefix(folded, "o1"), strings.HasPrefix(folded, "o3"), strings.HasPrefix(folded, "o4"),
+		strings.HasPrefix(folded, "codex"), strings.HasPrefix(folded, "computer-use"):
+		return gpt4oTokenEncoder
+	case strings.HasPrefix(folded, "gpt-4"):
+		return gpt4TokenEncoder
+	default:
+		return nil
+	}
+}
+
 func getTokenEncoder(model string) *tiktoken.Tiktoken {
 	tokenEncoder, ok := tokenEncoderMap[model]
 	if ok && tokenEncoder != nil {
 		return tokenEncoder
+	}
+	if enc := encoderForModel(model); enc != nil {
+		tokenEncoderMap[model] = enc
+		return enc
 	}
 	if ok {
 		tokenEncoder, err := tiktoken.EncodingForModel(model)
@@ -60,6 +81,9 @@ func getTokenEncoder(model string) *tiktoken.Tiktoken {
 		}
 		tokenEncoderMap[model] = tokenEncoder
 		return tokenEncoder
+	}
+	if gpt4oTokenEncoder != nil {
+		return gpt4oTokenEncoder
 	}
 	return defaultTokenEncoder
 }
