@@ -159,6 +159,52 @@ func getMappedModelName(modelName string, mapping map[string]string) (string, bo
 	return modelName, false
 }
 
+
+// validateChannelModelID rejects client model ids that are not listed on the channel
+// (or its model_mapping keys). Upstream id after mapping must be in catalog or mapping values.
+func validateChannelModelID(originModel, actualModel, channelModels string, mapping map[string]string) error {
+	if channelModels == "" {
+		return nil
+	}
+	catalog := stringSetFromCSV(channelModels)
+	allowedClient := cloneStringSet(catalog)
+	allowedUpstream := cloneStringSet(catalog)
+	for clientID, upstreamID := range mapping {
+		if clientID != "" {
+			allowedClient[clientID] = struct{}{}
+		}
+		if upstreamID != "" {
+			allowedUpstream[upstreamID] = struct{}{}
+		}
+	}
+	if _, ok := allowedClient[originModel]; !ok {
+		return fmt.Errorf("unsupported model %q: use an exact id from /v1/models", originModel)
+	}
+	if _, ok := allowedUpstream[actualModel]; !ok {
+		return fmt.Errorf("unsupported model %q after mapping", actualModel)
+	}
+	return nil
+}
+
+func stringSetFromCSV(csv string) map[string]struct{} {
+	out := make(map[string]struct{})
+	for _, part := range strings.Split(csv, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out[part] = struct{}{}
+		}
+	}
+	return out
+}
+
+func cloneStringSet(in map[string]struct{}) map[string]struct{} {
+	out := make(map[string]struct{}, len(in))
+	for k := range in {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
 func isErrorHappened(meta *meta.Meta, resp *http.Response) bool {
 	if resp == nil {
 		if meta.ChannelType == channeltype.AwsClaude {

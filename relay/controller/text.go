@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/songquanpeng/one-api/common"
 	"github.com/songquanpeng/one-api/common/logger"
+	"github.com/songquanpeng/one-api/common/ctxkey"
 	"github.com/songquanpeng/one-api/relay"
 	"github.com/songquanpeng/one-api/relay/adaptor"
 	"github.com/songquanpeng/one-api/relay/adaptor/openai"
@@ -34,9 +35,13 @@ func RelayTextHelper(c *gin.Context) *model.ErrorWithStatusCode {
 	}
 	meta.IsStream = textRequest.Stream
 
-	// map model name
+	// map model name, then enforce exact channel catalog ids
 	meta.OriginModelName = textRequest.Model
 	textRequest.Model, _ = getMappedModelName(textRequest.Model, meta.ModelMapping)
+	if err := validateChannelModelID(meta.OriginModelName, textRequest.Model, c.GetString(ctxkey.ChannelModels), meta.ModelMapping); err != nil {
+		logger.Errorf(ctx, "validateChannelModelID failed: %s", err.Error())
+		return openai.ErrorWrapper(err, "invalid_model_id", http.StatusBadRequest)
+	}
 	meta.ActualModelName = textRequest.Model
 	// set system prompt if not empty
 	systemPromptReset := setSystemPrompt(ctx, textRequest, meta.SystemPrompt)
