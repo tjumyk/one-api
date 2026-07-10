@@ -20,6 +20,7 @@ func finalizeStreamUsage(usage *model.Usage, responseText string, modelName stri
 	if usage == nil {
 		usage = &model.Usage{}
 	}
+	cached := usage.GetCachedTokens()
 	if usage.PromptTokens == 0 && promptTokens > 0 {
 		usage.PromptTokens = promptTokens
 	}
@@ -30,6 +31,9 @@ func finalizeStreamUsage(usage *model.Usage, responseText string, modelName stri
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	} else if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	if cached > 0 {
+		usage.SetCachedTokens(cached)
 	}
 	return usage
 }

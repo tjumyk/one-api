@@ -158,11 +158,7 @@ func usageFromResponseStreamUsage(streamUsage *ResponseStreamUsage) *model.Usage
 		TotalTokens:      int(streamUsage.TotalTokens),
 	}
 	if streamUsage.InputTokensDetails.CachedTokens != 0 {
-		usage.PromptTokensDetails = &struct {
-			CachedTokens int `json:"cached_tokens"`
-		}{
-			CachedTokens: int(streamUsage.InputTokensDetails.CachedTokens),
-		}
+		usage.SetCachedTokens(int(streamUsage.InputTokensDetails.CachedTokens))
 	}
 	if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
@@ -174,6 +170,7 @@ func finalizeResponseUsage(usage *model.Usage, responseText string, modelName st
 	if usage == nil {
 		usage = &model.Usage{}
 	}
+	cached := usage.GetCachedTokens()
 	if usage.PromptTokens == 0 && promptTokens > 0 {
 		usage.PromptTokens = promptTokens
 	}
@@ -184,6 +181,9 @@ func finalizeResponseUsage(usage *model.Usage, responseText string, modelName st
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	} else if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	if cached > 0 {
+		usage.SetCachedTokens(cached)
 	}
 	return usage
 }

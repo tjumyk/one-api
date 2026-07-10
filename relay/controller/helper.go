@@ -110,10 +110,7 @@ func postConsumeQuota(ctx context.Context, usage *relaymodel.Usage, meta *meta.M
 	}
 	promptTokens := usage.PromptTokens
 	completionTokens := usage.CompletionTokens
-	cachedTokens := 0
-	if usage.PromptTokensDetails != nil {
-		cachedTokens = usage.PromptTokensDetails.CachedTokens
-	}
+	cachedTokens := usage.GetCachedTokens()
 	bill := billingratio.GetEffectiveBillingRates(textRequest.Model, meta.ChannelType, promptTokens)
 	quota := billingratio.CalculateQuota(promptTokens, completionTokens, cachedTokens, bill, groupRatio)
 	if quota <= 0 && (bill.ModelRatio*groupRatio) != 0 {
@@ -142,7 +139,7 @@ func postConsumeQuota(ctx context.Context, usage *relaymodel.Usage, meta *meta.M
 	if bill.LongContext {
 		tierNote = "，长上下文"
 	}
-	logContent := fmt.Sprintf("模型倍率 %.2f，缓存倍率 %.2f，分组倍率 %.2f，补全倍率 %.2f%s%s", bill.ModelRatio, bill.CachedRatio, groupRatio, bill.CompletionRatio, tierNote, extraLog)
+	logContent := fmt.Sprintf("模型倍率 %.2f，缓存倍率 %.2f，分组倍率 %.2f，补全倍率 %.2f，缓存 tokens %d%s%s", bill.ModelRatio, bill.CachedRatio, groupRatio, bill.CompletionRatio, cachedTokens, tierNote, extraLog)
 	model.RecordConsumeLog(ctx, meta.UserId, meta.ChannelId, promptTokens, completionTokens, textRequest.Model, meta.TokenName, quota, logContent)
 	model.UpdateUserUsedQuotaAndRequestCount(meta.UserId, quota)
 	model.UpdateChannelUsedQuota(meta.ChannelId, quota)
@@ -158,7 +155,6 @@ func getMappedModelName(modelName string, mapping map[string]string) (string, bo
 	}
 	return modelName, false
 }
-
 
 // validateChannelModelID rejects client model ids that are not listed on the channel
 // (or its model_mapping keys). Upstream id after mapping must be in catalog or mapping values.

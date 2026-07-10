@@ -9,6 +9,30 @@ type Usage struct {
 	} `json:"prompt_tokens_details"`
 }
 
+// GetCachedTokens returns cached prompt tokens, or 0 when details are absent.
+func (u *Usage) GetCachedTokens() int {
+	if u == nil || u.PromptTokensDetails == nil {
+		return 0
+	}
+	return u.PromptTokensDetails.CachedTokens
+}
+
+// SetCachedTokens stores cached prompt tokens for billing (Responses: input_tokens_details).
+func (u *Usage) SetCachedTokens(cached int) {
+	if u == nil {
+		return
+	}
+	if cached <= 0 {
+		return
+	}
+	if u.PromptTokensDetails == nil {
+		u.PromptTokensDetails = &struct {
+			CachedTokens int `json:"cached_tokens"`
+		}{}
+	}
+	u.PromptTokensDetails.CachedTokens = cached
+}
+
 type Error struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
