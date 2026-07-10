@@ -4,8 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/songquanpeng/one-api/common/logger"
+)
+
+var (
+	modelRatioLock      sync.RWMutex
+	completionRatioLock sync.RWMutex
 )
 
 const (
@@ -278,6 +284,8 @@ func init() {
 }
 
 func AddNewMissingRatio(oldRatio string) string {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	rawRatio := make(map[string]interface{})
 	err := json.Unmarshal([]byte(oldRatio), &rawRatio)
 	if err != nil {
@@ -314,6 +322,8 @@ func AddNewMissingRatio(oldRatio string) string {
 }
 
 func ModelRatio2JSONString() string {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	jsonBytes, err := json.Marshal(ModelRatio)
 	if err != nil {
 		logger.SysError("error marshalling model ratio: " + err.Error())
@@ -322,6 +332,8 @@ func ModelRatio2JSONString() string {
 }
 
 func UpdateModelRatioByJSONString(jsonStr string) error {
+	modelRatioLock.Lock()
+	defer modelRatioLock.Unlock()
 	var raw map[string]interface{}
 	if err := json.Unmarshal([]byte(jsonStr), &raw); err != nil {
 		return err
@@ -346,6 +358,8 @@ func UpdateModelRatioByJSONString(jsonStr string) error {
 }
 
 func GetModelRatio(name string, channelType int) float64 {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	if detail, ok := lookupModelRatioDetail(normalizeModelName(name), channelType); ok {
 		return detail.NormalRatio
 	}
@@ -354,6 +368,8 @@ func GetModelRatio(name string, channelType int) float64 {
 }
 
 func GetModelCachedRatio(name string, channelType int) float64 {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	if detail, ok := lookupModelRatioDetail(normalizeModelName(name), channelType); ok {
 		return detail.CachedRatio
 	}
@@ -362,6 +378,8 @@ func GetModelCachedRatio(name string, channelType int) float64 {
 }
 
 func CompletionRatio2JSONString() string {
+	completionRatioLock.RLock()
+	defer completionRatioLock.RUnlock()
 	jsonBytes, err := json.Marshal(CompletionRatio)
 	if err != nil {
 		logger.SysError("error marshalling completion ratio: " + err.Error())
@@ -370,11 +388,15 @@ func CompletionRatio2JSONString() string {
 }
 
 func UpdateCompletionRatioByJSONString(jsonStr string) error {
+	completionRatioLock.Lock()
+	defer completionRatioLock.Unlock()
 	CompletionRatio = make(map[string]float64)
 	return json.Unmarshal([]byte(jsonStr), &CompletionRatio)
 }
 
 func GetCompletionRatio(name string, channelType int) float64 {
+	completionRatioLock.RLock()
+	defer completionRatioLock.RUnlock()
 	name = normalizeModelName(name)
 	if ratio, ok := lookupCompletionRatio(name, channelType); ok {
 		return ratio

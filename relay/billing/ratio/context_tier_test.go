@@ -86,7 +86,7 @@ func TestParseModelRatioDetail_contextTier(t *testing.T) {
 	}
 }
 
-func TestGetEffectiveBillingRates_caseInsensitive(t *testing.T) {
+func TestGetEffectiveBillingRates_strictModelID(t *testing.T) {
 	backup := ModelRatio
 	defer func() { ModelRatio = backup }()
 
@@ -99,19 +99,47 @@ func TestGetEffectiveBillingRates_caseInsensitive(t *testing.T) {
 	}
 	CompletionRatio = map[string]float64{"gpt-5.5": 6}
 
-	long := GetEffectiveBillingRates("GPT-5.5", 0, 300000)
+	long := GetEffectiveBillingRates("gpt-5.5", 0, 300000)
 	if !long.LongContext || long.ModelRatio != 5.0 {
-		t.Fatalf("case-insensitive long tier failed: %+v", long)
+		t.Fatalf("exact model id long tier failed: %+v", long)
+	}
+
+	// Wrong case must not silently match configured ratios.
+	wrong := GetEffectiveBillingRates("GPT-5.5", 0, 300000)
+	if wrong.ModelRatio == 5.0 && wrong.LongContext {
+		t.Fatalf("wrong-case model id must not match gpt-5.5 ratios: %+v", wrong)
 	}
 }
 
-func TestGetCompletionRatio_caseInsensitive(t *testing.T) {
+func TestGetCompletionRatio_strictModelID(t *testing.T) {
 	backup := CompletionRatio
 	defer func() { CompletionRatio = backup }()
 
 	CompletionRatio = map[string]float64{"deepseek-r1": 4}
-	if got := GetCompletionRatio("DeepSeek-R1", 0); got != 4 {
-		t.Fatalf("DeepSeek-R1 completion ratio = %v, want 4", got)
+	if got := GetCompletionRatio("deepseek-r1", 0); got != 4 {
+		t.Fatalf("deepseek-r1 completion ratio = %v, want 4", got)
+	}
+	if got := GetCompletionRatio("DeepSeek-R1", 0); got == 4 {
+		t.Fatalf("DeepSeek-R1 must not match deepseek-r1 completion ratio under strict lookup")
+	}
+}
+
+func TestGetEffectiveBillingRates_wrongCaseV4(t *testing.T) {
+	backupMR := ModelRatio
+	backupCR := CompletionRatio
+	defer func() {
+		ModelRatio = backupMR
+		CompletionRatio = backupCR
+	}()
+
+	ModelRatio = map[string]ModelRatioDetail{
+		"DeepSeek-V4-Flash": {NormalRatio: 0.095, CachedRatio: 0.095},
+	}
+	CompletionRatio = map[string]float64{"DeepSeek-V4-Flash": 2.6842}
+
+	wrong := GetEffectiveBillingRates("Deepseek-V4-Flash", 0, 1000)
+	if wrong.ModelRatio < 29.9 {
+		t.Fatalf("wrong-case V4 flash must not hit configured ratio: %+v", wrong)
 	}
 }
 
