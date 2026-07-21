@@ -22,12 +22,20 @@ const (
 	dataPrefix       = "data: "
 	done             = "[DONE]"
 	dataPrefixLength = len(dataPrefix)
+	// Azure Responses SSE (e.g. response.completed) can exceed the default 64KB scanner limit.
+	maxSSELineSize = 8 * 1024 * 1024
 )
+
+func newSSEScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), maxSSELineSize)
+	scanner.Split(bufio.ScanLines)
+	return scanner
+}
 
 func StreamHandler(c *gin.Context, resp *http.Response, relayMode int) (*model.ErrorWithStatusCode, string, *model.Usage) {
 	responseText := ""
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Split(bufio.ScanLines)
+	scanner := newSSEScanner(resp.Body)
 	var usage *model.Usage
 
 	common.SetEventStreamHeaders(c)
@@ -140,20 +148,42 @@ func usageFromResponseStreamUsage(streamUsage *ResponseStreamUsage) *model.Usage
 	if streamUsage.InputTokens == 0 && streamUsage.OutputTokens == 0 && streamUsage.TotalTokens == 0 {
 		return nil
 	}
+	completionTokens := int(streamUsage.OutputTokens)
+	if completionTokens == 0 && streamUsage.OutputTokensDetails.ReasoningTokens > 0 {
+		completionTokens = int(streamUsage.OutputTokensDetails.ReasoningTokens)
+	}
 	usage := &model.Usage{
 		PromptTokens:     int(streamUsage.InputTokens),
-		CompletionTokens: int(streamUsage.OutputTokens),
+		CompletionTokens: completionTokens,
 		TotalTokens:      int(streamUsage.TotalTokens),
 	}
 	if streamUsage.InputTokensDetails.CachedTokens != 0 {
-		usage.PromptTokensDetails = &struct {
-			CachedTokens int `json:"cached_tokens"`
-		}{
-			CachedTokens: int(streamUsage.InputTokensDetails.CachedTokens),
-		}
+		usage.SetCachedTokens(int(streamUsage.InputTokensDetails.CachedTokens))
 	}
 	if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	return usage
+}
+
+func finalizeResponseUsage(usage *model.Usage, responseText string, modelName string, promptTokens int) *model.Usage {
+	if usage == nil {
+		usage = &model.Usage{}
+	}
+	cached := usage.GetCachedTokens()
+	if usage.PromptTokens == 0 && promptTokens > 0 {
+		usage.PromptTokens = promptTokens
+	}
+	if usage.CompletionTokens == 0 && responseText != "" {
+		usage.CompletionTokens = CountTokenText(responseText, modelName)
+	}
+	if usage.TotalTokens == 0 {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	} else if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	if cached > 0 {
+		usage.SetCachedTokens(cached)
 	}
 	return usage
 }
@@ -235,26 +265,8 @@ func ResponseHandler(c *gin.Context, resp *http.Response, promptTokens int, mode
 	if usage == nil {
 		usage = &model.Usage{}
 	}
-	if usage.PromptTokens == 0 && promptTokens > 0 {
-		usage.PromptTokens = promptTokens
-	}
-	if usage.TotalTokens == 0 || (usage.PromptTokens == 0 && usage.CompletionTokens == 0) {
-		responseText := getResponseOutputText(&response)
-		completionTokens := CountTokenText(responseText, modelName)
-		usage = &model.Usage{
-			PromptTokens:     promptTokens,
-			CompletionTokens: completionTokens,
-			TotalTokens:      promptTokens + completionTokens,
-			PromptTokensDetails: &struct {
-				CachedTokens int `json:"cached_tokens"`
-			}{
-				CachedTokens: 0,
-			},
-		}
-	} else if usage.TotalTokens < usage.PromptTokens+usage.CompletionTokens {
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	}
-	return nil, usage
+	responseText := getResponseOutputText(&response)
+	return nil, finalizeResponseUsage(usage, responseText, modelName, promptTokens)
 }
 
 func Handler(c *gin.Context, resp *http.Response, promptTokens int, modelName string) (*model.ErrorWithStatusCode, *model.Usage) {

@@ -87,8 +87,13 @@ func (a *Adaptor) ConvertRequest(c *gin.Context, relayMode int, request *model.G
 	if request == nil {
 		return nil, errors.New("request is nil")
 	}
+	// Responses API rejects chat stream_options (Azure: Unknown parameter stream_options.include_usage).
+	if relayMode == relaymode.Response {
+		request.StreamOptions = nil
+		return request, nil
+	}
 	if request.Stream {
-		// always return usage in stream mode
+		// Chat/completions streaming: ask upstream for a final usage chunk when possible.
 		if request.StreamOptions == nil {
 			request.StreamOptions = &model.StreamOptions{}
 		}
@@ -112,7 +117,11 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, meta *meta.Met
 	if meta.IsStream {
 		var responseText string
 		err, responseText, usage = StreamHandler(c, resp, meta.Mode)
-		usage = finalizeStreamUsage(usage, responseText, meta.ActualModelName, meta.PromptTokens)
+		if meta.Mode == relaymode.Response {
+			usage = finalizeResponseUsage(usage, responseText, meta.ActualModelName, meta.PromptTokens)
+		} else {
+			usage = finalizeStreamUsage(usage, responseText, meta.ActualModelName, meta.PromptTokens)
+		}
 	} else {
 		switch meta.Mode {
 		case relaymode.ImagesGenerations:

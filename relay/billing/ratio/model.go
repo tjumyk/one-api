@@ -4,8 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/songquanpeng/one-api/common/logger"
+)
+
+var (
+	modelRatioLock      sync.RWMutex
+	completionRatioLock sync.RWMutex
 )
 
 const (
@@ -65,6 +71,23 @@ var ModelRatio = map[string]ModelRatioDetail{
 	"gpt-5.5-pro": {
 		NormalRatio: 15,
 		CachedRatio: 1.5,
+		ContextTier: azureOpenAI272KContextTier,
+	},
+	// GPT-5.6 Azure/OpenAI Global Standard ShortCo ($/1M): sol 5/30, terra 2.5/15, luna 1/6.
+	// LongCo (>272K): input/cached ×2, completion ×1.5 via context_tier.
+	"gpt-5.6-sol": {
+		NormalRatio: 2.5,
+		CachedRatio: 0.25,
+		ContextTier: azureOpenAI272KContextTier,
+	},
+	"gpt-5.6-terra": {
+		NormalRatio: 1.25,
+		CachedRatio: 0.125,
+		ContextTier: azureOpenAI272KContextTier,
+	},
+	"gpt-5.6-luna": {
+		NormalRatio: 0.5,
+		CachedRatio: 0.05,
 		ContextTier: azureOpenAI272KContextTier,
 	},
 	"gpt-5-nano":              {NormalRatio: 0.025, CachedRatio: 0.025},
@@ -253,6 +276,10 @@ var CompletionRatio = map[string]float64{
 	// aws llama3
 	"llama3-8b-8192(33)":  0.0006 / 0.0003,
 	"llama3-70b-8192(33)": 0.0035 / 0.00265,
+	// GPT-5.6 Global Standard: output/input = 6 for sol/terra/luna
+	"gpt-5.6-sol":   6,
+	"gpt-5.6-terra": 6,
+	"gpt-5.6-luna":  6,
 }
 
 var (
@@ -278,6 +305,8 @@ func init() {
 }
 
 func AddNewMissingRatio(oldRatio string) string {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	rawRatio := make(map[string]interface{})
 	err := json.Unmarshal([]byte(oldRatio), &rawRatio)
 	if err != nil {
@@ -314,6 +343,8 @@ func AddNewMissingRatio(oldRatio string) string {
 }
 
 func ModelRatio2JSONString() string {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	jsonBytes, err := json.Marshal(ModelRatio)
 	if err != nil {
 		logger.SysError("error marshalling model ratio: " + err.Error())
@@ -322,6 +353,8 @@ func ModelRatio2JSONString() string {
 }
 
 func UpdateModelRatioByJSONString(jsonStr string) error {
+	modelRatioLock.Lock()
+	defer modelRatioLock.Unlock()
 	var raw map[string]interface{}
 	if err := json.Unmarshal([]byte(jsonStr), &raw); err != nil {
 		return err
@@ -346,6 +379,8 @@ func UpdateModelRatioByJSONString(jsonStr string) error {
 }
 
 func GetModelRatio(name string, channelType int) float64 {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	if detail, ok := lookupModelRatioDetail(normalizeModelName(name), channelType); ok {
 		return detail.NormalRatio
 	}
@@ -354,6 +389,8 @@ func GetModelRatio(name string, channelType int) float64 {
 }
 
 func GetModelCachedRatio(name string, channelType int) float64 {
+	modelRatioLock.RLock()
+	defer modelRatioLock.RUnlock()
 	if detail, ok := lookupModelRatioDetail(normalizeModelName(name), channelType); ok {
 		return detail.CachedRatio
 	}
@@ -362,6 +399,8 @@ func GetModelCachedRatio(name string, channelType int) float64 {
 }
 
 func CompletionRatio2JSONString() string {
+	completionRatioLock.RLock()
+	defer completionRatioLock.RUnlock()
 	jsonBytes, err := json.Marshal(CompletionRatio)
 	if err != nil {
 		logger.SysError("error marshalling completion ratio: " + err.Error())
@@ -370,11 +409,15 @@ func CompletionRatio2JSONString() string {
 }
 
 func UpdateCompletionRatioByJSONString(jsonStr string) error {
+	completionRatioLock.Lock()
+	defer completionRatioLock.Unlock()
 	CompletionRatio = make(map[string]float64)
 	return json.Unmarshal([]byte(jsonStr), &CompletionRatio)
 }
 
 func GetCompletionRatio(name string, channelType int) float64 {
+	completionRatioLock.RLock()
+	defer completionRatioLock.RUnlock()
 	name = normalizeModelName(name)
 	if ratio, ok := lookupCompletionRatio(name, channelType); ok {
 		return ratio

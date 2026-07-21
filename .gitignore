@@ -12,3 +12,5 @@ cmd.md
 .env
 /scripts/localtest
 *.lmzgc-local
+/dist
+/scripts

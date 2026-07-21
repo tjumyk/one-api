@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// azureOpenAI272KContextTier: OpenAI/Azure 1.05M-window models (gpt-5.4, gpt-5.4-pro, gpt-5.5, gpt-5.5-pro).
+// azureOpenAI272KContextTier: OpenAI/Azure 1.05M-window models
+// (gpt-5.4, gpt-5.4-pro, gpt-5.5, gpt-5.5-pro, gpt-5.6-sol/terra/luna).
 // Input >272K → 2x prompt/cached, 1.5x completion for the full request.
 var azureOpenAI272KContextTier = &ContextTier{
 	Threshold:            272000,
@@ -46,24 +47,10 @@ func normalizeModelName(name string) string {
 
 func ratioLookupKeys(name string, channelType int) []string {
 	name = normalizeModelName(name)
-	folded := strings.ToLower(name)
-	seen := make(map[string]struct{})
-	var keys []string
-	add := func(k string) {
-		if k == "" {
-			return
-		}
-		if _, ok := seen[k]; ok {
-			return
-		}
-		seen[k] = struct{}{}
-		keys = append(keys, k)
+	if channelType != 0 {
+		return []string{fmt.Sprintf("%s(%d)", name, channelType), name}
 	}
-	add(fmt.Sprintf("%s(%d)", name, channelType))
-	add(fmt.Sprintf("%s(%d)", folded, channelType))
-	add(name)
-	add(folded)
-	return keys
+	return []string{name}
 }
 
 func lookupModelRatioDetail(name string, channelType int) (ModelRatioDetail, bool) {
@@ -179,7 +166,9 @@ func CalculateQuota(promptTokens, completionTokens, cachedTokens int, bill Effec
 
 // GetEffectiveBillingRates returns model/cached/completion ratios after optional long-context tier.
 func GetEffectiveBillingRates(name string, channelType int, promptTokens int) EffectiveBillingRates {
+	modelRatioLock.RLock()
 	detail, ok := lookupModelRatioDetail(name, channelType)
+	modelRatioLock.RUnlock()
 	if !ok {
 		return EffectiveBillingRates{
 			ModelRatio:      GetModelRatio(name, channelType),

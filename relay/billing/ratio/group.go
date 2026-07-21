@@ -2,8 +2,12 @@ package ratio
 
 import (
 	"encoding/json"
+	"sync"
+
 	"github.com/songquanpeng/one-api/common/logger"
 )
+
+var groupRatioLock sync.RWMutex
 
 var GroupRatio = map[string]float64{
 	"default": 1,
@@ -12,6 +16,8 @@ var GroupRatio = map[string]float64{
 }
 
 func GroupRatio2JSONString() string {
+	groupRatioLock.RLock()
+	defer groupRatioLock.RUnlock()
 	jsonBytes, err := json.Marshal(GroupRatio)
 	if err != nil {
 		logger.SysError("error marshalling model ratio: " + err.Error())
@@ -20,11 +26,15 @@ func GroupRatio2JSONString() string {
 }
 
 func UpdateGroupRatioByJSONString(jsonStr string) error {
+	groupRatioLock.Lock()
+	defer groupRatioLock.Unlock()
 	GroupRatio = make(map[string]float64)
 	return json.Unmarshal([]byte(jsonStr), &GroupRatio)
 }
 
 func GetGroupRatio(name string) float64 {
+	groupRatioLock.RLock()
+	defer groupRatioLock.RUnlock()
 	ratio, ok := GroupRatio[name]
 	if !ok {
 		logger.SysError("group ratio not found: " + name)
