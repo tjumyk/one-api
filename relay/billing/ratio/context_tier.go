@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// azureOpenAI272KContextTier: OpenAI/Azure 1.05M-window models (gpt-5.4, gpt-5.4-pro, gpt-5.5, gpt-5.5-pro).
+// azureOpenAI272KContextTier: OpenAI/Azure 1.05M-window models
+// (gpt-5.4, gpt-5.4-pro, gpt-5.5, gpt-5.5-pro, gpt-5.6-sol/terra/luna).
 // Input >272K → 2x prompt/cached, 1.5x completion for the full request.
 var azureOpenAI272KContextTier = &ContextTier{
 	Threshold:            272000,

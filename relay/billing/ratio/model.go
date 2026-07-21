@@ -73,6 +73,23 @@ var ModelRatio = map[string]ModelRatioDetail{
 		CachedRatio: 1.5,
 		ContextTier: azureOpenAI272KContextTier,
 	},
+	// GPT-5.6 Azure/OpenAI Global Standard ShortCo ($/1M): sol 5/30, terra 2.5/15, luna 1/6.
+	// LongCo (>272K): input/cached ×2, completion ×1.5 via context_tier.
+	"gpt-5.6-sol": {
+		NormalRatio: 2.5,
+		CachedRatio: 0.25,
+		ContextTier: azureOpenAI272KContextTier,
+	},
+	"gpt-5.6-terra": {
+		NormalRatio: 1.25,
+		CachedRatio: 0.125,
+		ContextTier: azureOpenAI272KContextTier,
+	},
+	"gpt-5.6-luna": {
+		NormalRatio: 0.5,
+		CachedRatio: 0.05,
+		ContextTier: azureOpenAI272KContextTier,
+	},
 	"gpt-5-nano":              {NormalRatio: 0.025, CachedRatio: 0.025},
 	"gpt-5.1":                 {NormalRatio: 0.625, CachedRatio: 0.625},
 	"gpt-5.1-chat":            {NormalRatio: 0.625, CachedRatio: 0.625},
@@ -259,6 +276,10 @@ var CompletionRatio = map[string]float64{
 	// aws llama3
 	"llama3-8b-8192(33)":  0.0006 / 0.0003,
 	"llama3-70b-8192(33)": 0.0035 / 0.00265,
+	// GPT-5.6 Global Standard: output/input = 6 for sol/terra/luna
+	"gpt-5.6-sol":   6,
+	"gpt-5.6-terra": 6,
+	"gpt-5.6-luna":  6,
 }
 
 var (
